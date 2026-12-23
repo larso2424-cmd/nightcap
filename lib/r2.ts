@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, CreateMultipartUploadCommand, UploadPartCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand, ListObjectsV2Command, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export const r2 = new S3Client({
@@ -54,4 +54,21 @@ export async function completeMultipartUpload(key: string, uploadId: string, par
 
 export async function abortMultipartUpload(key: string, uploadId: string) {
   await r2.send(new AbortMultipartUploadCommand({ Bucket: BUCKET, Key: key, UploadId: uploadId }));
+}
+
+// Deletes every object under a prefix (media, thumbnails, orphans). Returns the count removed.
+export async function deletePrefix(prefix: string) {
+  let removed = 0;
+  let token: string | undefined;
+  do {
+    const list = await r2.send(new ListObjectsV2Command({ Bucket: BUCKET, Prefix: prefix, ContinuationToken: token }));
+    const keys = (list.Contents ?? []).map(o => ({ Key: o.Key! }));
+    if (keys.length) {
+      const res = await r2.send(new DeleteObjectsCommand({ Bucket: BUCKET, Delete: { Objects: keys, Quiet: true } }));
+      if (res.Errors?.length) throw new Error(`R2 delete failed for ${res.Errors.length} objects`);
+      removed += keys.length;
+    }
+    token = list.IsTruncated ? list.NextContinuationToken : undefined;
+  } while (token);
+  return removed;
 }

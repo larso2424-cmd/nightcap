@@ -1,33 +1,18 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { hashToken } from "@/lib/tokens";
 
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { albumId, hostToken, useOwnerAuth } = await req.json();
+  if (!albumId || (!useOwnerAuth && !hostToken)) return NextResponse.json({ error: "Missing fields" }, { status: 400 });
 
   const supabase = await createClient();
-  let authorized = false;
-
-  if (useOwnerAuth) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      const { data: album } = await supabase
-        .from("albums").select("id").eq("id", albumId).eq("user_id", user.id).single();
-      authorized = !!album;
-    }
-  } else {
-    const tokenHash = hashToken(hostToken);
-    const { data: album } = await supabase
-      .from("albums").select("id").eq("id", albumId).eq("host_token_hash", tokenHash).single();
-    authorized = !!album;
-  }
-
-  if (!authorized) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-  const { error } = await supabase
-    .from("media").update({ deleted_at: new Date().toISOString() }).eq("id", id).eq("album_id", albumId);
+  // A null token makes the database check the signed-in owner instead.
+  const { data: changed, error } = await supabase.rpc("delete_media_as_host", {
+    p_media_id: id, p_album_id: albumId, p_host_token: useOwnerAuth ? null : hostToken,
+  });
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!changed) return NextResponse.json({ error: "Photo not found, already removed, or no host access" }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

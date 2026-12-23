@@ -34,12 +34,12 @@ const copy = {
       keepOpen: "Keep this page open while uploading.",
     },
     grid: {
-      empty: "No photos yet — be the first.",
+      empty: "No photos yet. Be the first.",
       filterAll: "Everyone",
       filterMine: "Mine",
     },
     errors: {
-      uploadFailed: "Upload failed — tap to retry.",
+      uploadFailed: "Upload failed. Tap to retry.",
       generic: "Something went wrong. Try again.",
     },
   },

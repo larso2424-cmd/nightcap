@@ -55,7 +55,7 @@ export default function Home() {
       <div style={{ position: "fixed", top: 0, left: 0, right: 0, padding: "1rem 1.25rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <span className="display" style={{ fontSize: "1rem", letterSpacing: "0.08em", color: "var(--muted)" }}>NightCap</span>
         {userEmail ? (
-          <a href="/dashboard" style={{ fontSize: "0.82rem", color: "var(--accent)", textDecoration: "none", fontWeight: 600 }}>My albums →</a>
+          <a href="/dashboard" style={{ fontSize: "0.82rem", color: "var(--fg)", textDecoration: "none", fontWeight: 600 }}>My albums</a>
         ) : (
           <a href="/auth" style={{ fontSize: "0.82rem", color: "var(--muted)", textDecoration: "none" }}>Sign in</a>
         )}
@@ -68,7 +68,9 @@ export default function Home() {
           {c.landing.sub}
         </p>
         <form onSubmit={create} style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <label htmlFor="album-name" className="sr-only">Album name</label>
           <input
+            id="album-name"
             type="text"
             placeholder={c.create.placeholder}
             value={name}
@@ -81,7 +83,6 @@ export default function Home() {
               padding: "1rem 1.25rem",
               borderRadius: "0.75rem",
               fontSize: "1.1rem",
-              outline: "none",
               width: "100%",
             }}
           />
@@ -105,6 +106,9 @@ export default function Home() {
             {loading ? "Creating…" : c.landing.cta}
           </button>
         </form>
+        <p style={{ marginTop: "1.5rem", fontSize: "0.8rem", color: "var(--muted)" }}>
+          <a href="/privacy" style={{ color: "var(--muted)" }}>Privacy</a>
+        </p>
       </div>
     </main>
   );

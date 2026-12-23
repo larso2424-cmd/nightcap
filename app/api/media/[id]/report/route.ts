@@ -3,17 +3,14 @@ import { createClient } from "@/lib/supabase/server";
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { reason } = await req.json();
+  const { reason } = await req.json().catch(() => ({}));
 
   const supabase = await createClient();
+  const { data: changed, error } = await supabase.rpc("report_media", {
+    p_media_id: id, p_reason: typeof reason === "string" ? reason : "inappropriate",
+  });
 
-  const [{ data: existing }] = await Promise.all([
-    supabase.from("media").select("report_count").eq("id", id).single(),
-    supabase.from("reports").insert({ media_id: id, reason }),
-  ]);
-  if (existing) {
-    await supabase.from("media").update({ report_count: (existing.report_count ?? 0) + 1 }).eq("id", id);
-  }
-
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!changed) return NextResponse.json({ error: "Photo not found" }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

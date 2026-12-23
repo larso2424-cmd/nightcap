@@ -16,7 +16,7 @@ export function putWithProgress(url: string, body: File|Blob, contentType: strin
     xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round(e.loaded/e.total*100)); };
     xhr.onload  = () => (xhr.status >= 200 && xhr.status < 300) ? resolve() : reject(new Error(`Upload failed (${xhr.status})`));
-    xhr.onerror = () => reject(new Error("Network error — check your connection"));
+    xhr.onerror = () => reject(new Error("Network error. Check your connection"));
     xhr.send(body);
   });
 }

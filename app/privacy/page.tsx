@@ -6,8 +6,7 @@ export default function PrivacyPage() {
       <section style={{ marginBottom: "2rem" }}>
         <h2 style={{ fontSize: "1.1rem", fontWeight: 700, marginBottom: "0.5rem" }}>What we store</h2>
         <p style={{ color: "var(--muted)", lineHeight: 1.6 }}>
-          We store the album name, your first name, and the photos and videos you upload. We do not store your email address, phone number, or any other personal data.
-        </p>
+          For hosts: the email address you sign in with, the album name, and the photos and videos in your album. For guests: the first name you type when you join and the photos and videos you upload. Guests do not give us an email address, phone number or account. The sign-in link email is sent through an email delivery service (Brevo).</p>
       </section>
 
       <section style={{ marginBottom: "2rem" }}>
@@ -20,7 +19,7 @@ export default function PrivacyPage() {
       <section style={{ marginBottom: "2rem" }}>
         <h2 style={{ fontSize: "1.1rem", fontWeight: 700, marginBottom: "0.5rem" }}>How long</h2>
         <p style={{ color: "var(--muted)", lineHeight: 1.6 }}>
-          Albums and all associated files are automatically deleted 30 days after creation.
+          Albums expire 30 days after creation. A daily cleanup job then deletes the expired album, its guest names, its photos and videos, and the host email link to it. The host email stays with your sign-in account until you ask us to remove it.
         </p>
       </section>
 

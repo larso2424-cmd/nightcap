@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import copy from "@/lib/copy";
+import Icon from "@/components/Icon";
 import { ALLOWED_MIME, ALLOWED_EXT, MAX_PHOTO, MAX_VIDEO, inferMime, putWithProgress, withRetry, generateThumb, dataUrlToBlob, fmtSize, type UploadItem } from "@/lib/upload";
 
 const c = copy.en;
 
-type Album     = { id: string; name: string; expires_at: string; user_id: string };
+type Album     = { id: string; name: string; expires_at: string; user_id: string; guest_count: number };
 type MediaItem = { id: string; guest_id: string; url: string; thumbUrl: string; type: string; mime: string; width?: number; height?: number; created_at: string; guests: { name: string }; };
 
 export default function AlbumPage({ params }: { params: Promise<{ id: string }> }) {
@@ -29,6 +30,7 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
   const [joining, setJoining]           = useState(false);
   const [albumError, setAlbumError]     = useState("");
   const [error, setError]               = useState("");
+  const [mediaStatus, setMediaStatus]   = useState<"loading"|"ok"|"error">("loading");
   const [isAlbumOwner, setIsAlbumOwner] = useState(false);
   const [userSignedIn, setUserSignedIn] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -109,10 +111,18 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
   useEffect(() => { if (albumId) loadMedia(); }, [albumId]);
 
   async function loadMedia() {
-    const res = await fetch(`/api/media?albumId=${albumIdRef.current}`);
-    const data = await res.json();
-    if (Array.isArray(data)) setMedia(data);
+    try {
+      const res = await fetch(`/api/media?albumId=${albumIdRef.current}`);
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data)) throw new Error("load failed");
+      setMedia(data);
+      setMediaStatus("ok");
+    } catch {
+      setMediaStatus("error");
+    }
   }
+
+  function retryLoad() { setMediaStatus("loading"); loadMedia(); }
 
   async function handleJoin(e: React.FormEvent) {
     e.preventDefault();
@@ -131,10 +141,10 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
   function validateFile(file: File): string|null {
     const ext  = file.name.split(".").pop()?.toLowerCase() ?? "";
     const mime = file.type || inferMime(file.name);
-    if (!ALLOWED_MIME.has(mime) && !ALLOWED_EXT.has(ext)) return `${file.name} — unsupported type`;
+    if (!ALLOWED_MIME.has(mime) && !ALLOWED_EXT.has(ext)) return `${file.name}: unsupported type`;
     const isVideo = mime.startsWith("video/") || ext === "mp4" || ext === "mov";
-    if (isVideo  && file.size > MAX_VIDEO) return `${file.name} — too large (max 1 GB)`;
-    if (!isVideo && file.size > MAX_PHOTO) return `${file.name} — too large (max 30 MB)`;
+    if (isVideo  && file.size > MAX_VIDEO) return `${file.name}: too large (max 1 GB)`;
+    if (!isVideo && file.size > MAX_PHOTO) return `${file.name}: too large (max 30 MB)`;
     return null;
   }
 
@@ -278,7 +288,7 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
         const ext = item.mime.split("/")[1] ?? "jpg";
         return new File([blob], `nightcap-${item.id}.${ext}`, { type: item.mime });
       });
-      if (navigator.canShare({ files })) { navigator.share({ files }); return; }
+      if (navigator.canShare({ files })) { try { await navigator.share({ files }); } catch {} return; }
     }
     for (const item of items) await downloadSingle(item);
   }
@@ -295,21 +305,25 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
     await shareMultiple(filtered);
   }
 
-  async function saveOthers() {
-    const others = media.filter(m => m.guest_id !== guestId);
-    if (!others.length) return;
-    await shareMultiple(others);
-  }
-
   async function deleteMedia(mediaId: string) {
     if (!confirm("Delete this photo?")) return;
-    await fetch(`/api/media/${mediaId}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ guestId, guestToken }) });
+    const res = await fetch(`/api/media/${mediaId}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ guestId, guestToken }) });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      alert(d.error ?? "Couldn't delete the photo. Try again.");
+      return;
+    }
     setMedia(prev => prev.filter(m => m.id !== mediaId));
     setLightbox(null);
   }
 
   async function reportMedia(mediaId: string) {
-    await fetch(`/api/media/${mediaId}/report`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "inappropriate" }) });
+    const res = await fetch(`/api/media/${mediaId}/report`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reason: "inappropriate" }) });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      alert(d.error ?? "Couldn't send the report. Try again.");
+      return;
+    }
     setLightbox(null);
   }
 
@@ -337,14 +351,13 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
 
   const uploaders   = Array.from(new Map(media.map(m => [m.guest_id, m.guests?.name ?? "?"])).entries());
   const filtered    = filter === "all" ? media : filter === "mine" ? media.filter(m => m.guest_id === guestId) : media.filter(m => m.guest_id === filter);
-  const othersCount = media.filter(m => m.guest_id !== guestId).length;
   const failedCount = uploadItems.filter(i => i.status === "failed").length;
   const isMobileUA  = typeof navigator !== "undefined" && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 
   // ── Error screen ─────────────────────────────────────────────
   if (albumError) return (
     <main style={{ minHeight: "100dvh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "2rem", textAlign: "center" }}>
-      <p style={{ fontSize: "2rem", marginBottom: "1rem" }}>📭</p>
+      <p style={{ marginBottom: "1rem", color: "var(--muted)" }}><Icon name="inbox" size={36} /></p>
       <h1 className="display" style={{ fontSize: "1.4rem", marginBottom: "0.75rem" }}>{albumError}</h1>
       <p style={{ color: "var(--muted)" }}>This link may have expired or been removed.</p>
     </main>
@@ -360,14 +373,18 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
         {album && <p style={{ color: "var(--muted)", marginBottom: "0.5rem", fontSize: "0.9rem" }}>{album.name}</p>}
         <h1 className="display" style={{ fontSize: "clamp(2.5rem, 9vw, 4rem)", lineHeight: 1, marginBottom: "2rem" }}>{c.join.headline}</h1>
         <form onSubmit={handleJoin} style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-          <input type="text" placeholder={c.join.placeholder} value={name} onChange={(e) => setName(e.target.value)} autoFocus
-            style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--fg)", padding: "1rem 1.25rem", borderRadius: "0.75rem", fontSize: "1.2rem", outline: "none" }} />
+          <label htmlFor="guest-name" className="sr-only">Your first name</label>
+          <input id="guest-name" type="text" placeholder={c.join.placeholder} value={name} onChange={(e) => setName(e.target.value)} autoFocus
+            style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--fg)", padding: "1rem 1.25rem", borderRadius: "0.75rem", fontSize: "1.2rem" }} />
           {error && <p style={{ color: "#ff5555", fontSize: "0.9rem" }}>{error}</p>}
           <button type="submit" disabled={!name.trim() || joining}
             style={{ background: "var(--accent)", color: "var(--accent-fg)", border: "none", padding: "1rem", borderRadius: "0.75rem", fontSize: "1.1rem", fontWeight: 700, cursor: "pointer", opacity: !name.trim() || joining ? 0.4 : 1 }}>
             {joining ? "Joining…" : c.join.cta}
           </button>
         </form>
+        <p style={{ marginTop: "1.5rem", fontSize: "0.8rem", color: "var(--muted)" }}>
+          We store your first name and the photos you add. <a href="/privacy" style={{ color: "var(--muted)" }}>Privacy</a>
+        </p>
       </div>
     </main>
   );
@@ -381,7 +398,7 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
         <span className="display" style={{ fontSize: "1rem", letterSpacing: "0.08em", color: "var(--muted)", marginRight: "auto" }}>NightCap</span>
         {isAlbumOwner ? (
           <a href={`/album/${albumId}/host`}
-            style={{ padding: "0.35rem 0.65rem", borderRadius: "2rem", fontSize: "0.78rem", fontWeight: 600, border: "1px solid var(--accent)", background: "transparent", color: "var(--accent)", textDecoration: "none", whiteSpace: "nowrap" }}>
+            style={{ padding: "0.35rem 0.65rem", borderRadius: "2rem", fontSize: "0.78rem", fontWeight: 600, border: "1px solid var(--fg)", background: "transparent", color: "var(--fg)", textDecoration: "none", whiteSpace: "nowrap" }}>
             Host
           </a>
         ) : userSignedIn ? (
@@ -400,7 +417,7 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
           Invite
         </button>
         <button onClick={() => { setSelectMode(v => !v); setSelected(new Set()); }}
-          style={{ padding: "0.35rem 0.65rem", borderRadius: "2rem", fontSize: "0.78rem", fontWeight: 600, border: selectMode ? "1px solid var(--accent)" : "1px solid var(--border)", background: selectMode ? "var(--accent)" : "transparent", color: selectMode ? "var(--accent-fg)" : "var(--muted)", cursor: "pointer", whiteSpace: "nowrap" }}>
+          style={{ padding: "0.35rem 0.65rem", borderRadius: "2rem", fontSize: "0.78rem", fontWeight: 600, border: selectMode ? "1px solid var(--fg)" : "1px solid var(--border)", background: "transparent", color: selectMode ? "var(--fg)" : "var(--muted)", cursor: "pointer", whiteSpace: "nowrap" }}>
           {selectMode ? "Cancel" : "Select"}
         </button>
       </div>
@@ -409,23 +426,23 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
       <div style={{ padding: "0 1rem 0.75rem" }}>
         <h1 className="display" style={{ fontSize: "1.4rem", lineHeight: 1 }}>{album?.name}</h1>
         <p style={{ color: "rgba(255,255,255,0.5)", fontSize: "0.8rem", marginTop: "0.2rem" }}>
-          {media.length} {media.length === 1 ? "photo" : "photos"} · {new Set(media.map(m => m.guest_id)).size} people
+          {media.length} {media.length === 1 ? "photo" : "photos"} · {album?.guest_count ?? 0} {album?.guest_count === 1 ? "person" : "people"}
         </p>
       </div>
 
       {/* Expiry warning */}
       {album && (() => { const d = Math.ceil((new Date(album.expires_at).getTime() - Date.now()) / 86400000); return d > 0 && d <= 3; })() && (
         <div style={{ margin: "0 1rem 0.75rem", background: "rgba(255,170,0,0.1)", border: "1px solid rgba(255,170,0,0.4)", borderRadius: "0.75rem", padding: "0.75rem 1rem", fontSize: "0.82rem", color: "#ffaa00" }}>
-          ⏳ This album expires in {Math.ceil((new Date(album.expires_at).getTime() - Date.now()) / 86400000)} day{Math.ceil((new Date(album.expires_at).getTime() - Date.now()) / 86400000) === 1 ? "" : "s"} — save your photos before then.
+          <Icon name="clock" size={15} /> This album expires in {Math.ceil((new Date(album.expires_at).getTime() - Date.now()) / 86400000)} day{Math.ceil((new Date(album.expires_at).getTime() - Date.now()) / 86400000) === 1 ? "" : "s"}. Save your photos before then.
         </div>
       )}
 
       {/* Save link prompt — shown once after joining */}
       {showSavePrompt && (
-        <div style={{ margin: "0 1rem 0.75rem", background: "var(--card)", border: "1px solid var(--accent)", borderRadius: "0.75rem", padding: "0.9rem 1rem", display: "flex", alignItems: "center", gap: "0.75rem" }}>
+        <div style={{ margin: "0 1rem 0.75rem", background: "var(--card)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "0.9rem 1rem", display: "flex", alignItems: "center", gap: "0.75rem" }}>
           <div style={{ flex: 1 }}>
             <p style={{ fontSize: "0.88rem", fontWeight: 700, marginBottom: "0.15rem" }}>Save this link</p>
-            <p style={{ fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.4 }}>Bookmark or copy it now — you'll need it to come back later.</p>
+            <p style={{ fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.4 }}>Bookmark or copy it now. You'll need it to come back later.</p>
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", flexShrink: 0 }}>
             <button onClick={() => {
@@ -434,7 +451,7 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
               setSaveCopied(true);
               setTimeout(() => { setSaveCopied(false); setShowSavePrompt(false); }, 1500);
             }}
-              style={{ background: "var(--accent)", color: "var(--accent-fg)", border: "none", padding: "0.45rem 0.85rem", borderRadius: "0.5rem", fontWeight: 700, fontSize: "0.82rem", cursor: "pointer", whiteSpace: "nowrap" }}>
+              style={{ background: "transparent", color: "var(--fg)", border: "1px solid var(--fg)", padding: "0.45rem 0.85rem", borderRadius: "0.5rem", fontWeight: 700, fontSize: "0.82rem", cursor: "pointer", whiteSpace: "nowrap" }}>
               {saveCopied ? "Copied!" : "Copy link"}
             </button>
             <button onClick={() => setShowSavePrompt(false)}
@@ -449,11 +466,11 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
       {showInvite && (
         <div style={{ margin: "0 1rem 0.75rem", background: "var(--card)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1rem" }}>
           <button onClick={copyInviteLink}
-            style={{ width: "100%", background: "var(--accent)", color: "var(--accent-fg)", border: "none", padding: "0.75rem", borderRadius: "0.5rem", fontWeight: 700, cursor: "pointer", marginBottom: "0.6rem" }}>
+            style={{ width: "100%", background: "transparent", color: "var(--fg)", border: "1px solid var(--fg)", padding: "0.75rem", borderRadius: "0.5rem", fontWeight: 700, cursor: "pointer", marginBottom: "0.6rem" }}>
             {inviteCopied ? "Copied!" : "Copy link"}
           </button>
           <p style={{ fontSize: "0.78rem", color: "var(--muted)", lineHeight: 1.4 }}>
-            Send this to friends to invite them — or <strong style={{ color: "rgba(255,255,255,0.6)" }}>bookmark it yourself</strong> so you can come back later.
+            Send this to friends to invite them, or <strong style={{ color: "rgba(255,255,255,0.6)" }}>bookmark it yourself</strong> so you can come back later.
           </p>
         </div>
       )}
@@ -463,7 +480,7 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
         <div style={{ background: "var(--card)", borderTop: "1px solid var(--border)", borderBottom: "1px solid var(--border)", marginBottom: "0.5rem" }}>
           {hasActiveUploads && (
             <div style={{ padding: "0.5rem 1rem", background: "#1a1200", borderBottom: "1px solid var(--border)", fontSize: "0.8rem", color: "#ffcc44" }}>
-              ⚠️ Keep this page open while uploading
+              <Icon name="alert" size={14} /> Keep this page open while uploading
             </div>
           )}
           {failedCount > 1 && (
@@ -478,7 +495,7 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
             <div key={item.id} style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                 <span style={{ flex: 1, fontSize: "0.82rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: item.status === "failed" ? "#ff5555" : "var(--fg)" }}>
-                  {item.status === "done" ? "✓ " : item.status === "failed" ? "✗ " : ""}{item.file.name}
+                  {item.status === "done" && <><Icon name="check" size={13} />{" "}</>}{item.status === "failed" && <><Icon name="x" size={13} />{" "}</>}{item.file.name}
                 </span>
                 <span style={{ fontSize: "0.72rem", color: "var(--muted)", flexShrink: 0 }}>{fmtSize(item.file.size)}</span>
                 {item.status === "uploading" && <span style={{ fontSize: "0.72rem", color: "var(--accent)", flexShrink: 0 }}>{item.progress}%</span>}
@@ -527,39 +544,50 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
       </div>
 
       {/* Grid */}
-      {filtered.length === 0 ? (
+      {mediaStatus === "error" ? (
+        <div role="alert" style={{ padding: "4rem 2rem", textAlign: "center", color: "var(--muted)" }}>
+          <p style={{ marginBottom: "1rem" }}>Couldn't load the photos</p>
+          <button type="button" onClick={retryLoad}
+            style={{ padding: "0.6rem 1.2rem", borderRadius: "0.5rem", background: "transparent", color: "var(--fg)", border: "1px solid var(--fg)", fontWeight: 700, cursor: "pointer" }}>
+            Retry
+          </button>
+        </div>
+      ) : mediaStatus === "loading" ? (
+        <p style={{ padding: "4rem 2rem", textAlign: "center", color: "var(--muted)" }}>Loading…</p>
+      ) : filtered.length === 0 ? (
         <div style={{ padding: "4rem 2rem", textAlign: "center", color: "var(--muted)" }}>
-          <p style={{ fontSize: "2rem", marginBottom: "0.5rem" }}>📸</p>
+          <p style={{ marginBottom: "0.5rem" }}><Icon name="camera" size={32} /></p>
           <p>No pics yet. Be the first.</p>
         </div>
       ) : (
         <div className="nc-grid" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "2px" }}>
           {filtered.map(item => {
             const isSel = selected.has(item.id);
+            const who = item.guests?.name ?? "someone";
             return (
-              <div key={item.id}
+              <button type="button" key={item.id}
                 onClick={() => selectMode ? toggleSelect(item.id) : setLightbox(item)}
-                style={{ aspectRatio: "1", overflow: "hidden", cursor: "pointer", position: "relative", background: "var(--card)" }}>
-                <img src={item.thumbUrl} alt={item.guests?.name ?? ""} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+                aria-label={`${item.type === "video" ? "Video" : "Photo"} by ${who}`}
+                aria-pressed={selectMode ? isSel : undefined}
+                style={{ aspectRatio: "1", overflow: "hidden", cursor: "pointer", position: "relative", background: "var(--card)", border: "none", padding: 0, display: "block", width: "100%", color: "inherit", font: "inherit", textAlign: "left" }}>
+                <img src={item.thumbUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                 {item.type === "video" && !isSel && (
-                  <div style={{ position: "absolute", bottom: "0.35rem", right: "0.35rem", background: "rgba(0,0,0,0.6)", borderRadius: "0.2rem", padding: "0.1rem 0.3rem", fontSize: "0.65rem" }}>▶</div>
+                  <span style={{ position: "absolute", bottom: "0.35rem", right: "0.35rem", background: "rgba(0,0,0,0.6)", borderRadius: "0.2rem", padding: "0.15rem 0.3rem", lineHeight: 0 }}><Icon name="play" size={10} /></span>
                 )}
                 {(item.mime === "image/heic" || item.mime === "image/heif") && !isMobileUA && !isSel && (
-                  <div style={{ position: "absolute", top: "0.3rem", left: "0.3rem", background: "rgba(0,0,0,0.6)", borderRadius: "0.2rem", padding: "0.1rem 0.3rem", fontSize: "0.6rem", color: "rgba(255,255,255,0.8)" }}>HEIC</div>
+                  <span style={{ position: "absolute", top: "0.3rem", left: "0.3rem", background: "rgba(0,0,0,0.6)", borderRadius: "0.2rem", padding: "0.1rem 0.3rem", fontSize: "0.6rem", color: "rgba(255,255,255,0.85)" }}>HEIC</span>
                 )}
-                {/* Name label */}
-                <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, background: "linear-gradient(transparent,rgba(0,0,0,0.65))", padding: "0.75rem 0.3rem 0.25rem", fontSize: "0.62rem", color: "rgba(255,255,255,0.85)", lineHeight: 1 }}>
+                <span style={{ position: "absolute", bottom: 0, left: 0, right: 0, background: "linear-gradient(transparent,rgba(0,0,0,0.65))", padding: "0.75rem 0.3rem 0.25rem", fontSize: "0.62rem", color: "rgba(255,255,255,0.85)", lineHeight: 1 }}>
                   {item.guests?.name}
-                </div>
-                {/* Select overlay */}
+                </span>
                 {selectMode && (
-                  <div style={{ position: "absolute", inset: 0, background: isSel ? "rgba(180,210,80,0.2)" : "transparent", display: "flex", alignItems: "flex-start", justifyContent: "flex-end", padding: "0.4rem" }}>
-                    <div style={{ width: 20, height: 20, borderRadius: "50%", border: `2px solid ${isSel ? "var(--accent)" : "rgba(255,255,255,0.7)"}`, background: isSel ? "var(--accent)" : "rgba(0,0,0,0.3)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.7rem", color: "#000" }}>
-                      {isSel && "✓"}
-                    </div>
-                  </div>
+                  <span style={{ position: "absolute", inset: 0, background: isSel ? "rgba(180,210,80,0.2)" : "transparent", display: "flex", alignItems: "flex-start", justifyContent: "flex-end", padding: "0.4rem" }}>
+                    <span style={{ width: 20, height: 20, borderRadius: "50%", border: `2px solid ${isSel ? "var(--accent)" : "rgba(255,255,255,0.7)"}`, background: isSel ? "var(--accent)" : "rgba(0,0,0,0.3)", display: "flex", alignItems: "center", justifyContent: "center", color: "#000" }}>
+                      {isSel && <Icon name="check" size={12} />}
+                    </span>
+                  </span>
                 )}
-              </div>
+              </button>
             );
           })}
         </div>
@@ -568,7 +596,7 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
       {/* Footer */}
       <div style={{ padding: "2rem 1rem 1rem", textAlign: "center" }}>
         <a href="/" style={{ color: "rgba(255,255,255,0.3)", fontSize: "0.78rem", textDecoration: "none" }}>
-          Make your own album →
+          Make your own album
         </a>
       </div>
 
@@ -586,14 +614,16 @@ export default function AlbumPage({ params }: { params: Promise<{ id: string }> 
                 Save all
               </button>
             )}
-            <label style={{ flex: 1, background: "var(--accent)", color: "var(--accent-fg)", padding: "0.85rem", borderRadius: "0.6rem", fontWeight: 700, fontSize: "1rem", cursor: "pointer", textAlign: "center", display: "block" }}>
+            <button type="button" onClick={() => fileInputRef.current?.click()}
+              style={{ flex: 1, background: "var(--accent)", color: "var(--accent-fg)", border: "none", padding: "0.85rem", borderRadius: "0.6rem", fontWeight: 700, fontSize: "1rem", cursor: "pointer", textAlign: "center" }}>
               {c.upload.cta}
-              <input ref={fileInputRef} type="file" accept="image/*,video/*" multiple style={{ display: "none" }}
-                onChange={(e) => e.target.files && handleFiles(e.target.files)} />
-            </label>
+            </button>
           </>
         )}
       </div>
+
+      <input ref={fileInputRef} type="file" accept="image/*,video/*" multiple className="sr-only" tabIndex={-1} aria-hidden="true"
+        onChange={(e) => e.target.files && handleFiles(e.target.files)} />
 
       {/* Lightbox */}
       {lightbox && (

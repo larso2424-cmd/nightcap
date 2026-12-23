@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Icon from "@/components/Icon";
 
 type AlbumRow = {
   id: string;
@@ -67,7 +68,7 @@ export default function DashboardPage() {
           <p style={{ color: "var(--muted)" }}>Loading…</p>
         ) : albums.length === 0 ? (
           <div style={{ padding: "3rem 0", textAlign: "center", color: "var(--muted)" }}>
-            <p style={{ fontSize: "2rem", marginBottom: "0.5rem" }}>📸</p>
+            <p style={{ marginBottom: "0.5rem" }}><Icon name="camera" size={32} /></p>
             <p>No albums yet. Create your first one above.</p>
           </div>
         ) : (
@@ -90,9 +91,9 @@ export default function DashboardPage() {
                     </span>
                   </div>
                   <div style={{ display: "flex", gap: "1rem" }}>
-                    {[["👥", guests, "guests"], ["📸", photoCount, "photos"]].map(([icon, val, label]) => (
-                      <div key={label as string} style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
-                        <span style={{ fontSize: "0.85rem" }}>{icon}</span>
+                    {([["users", guests, "guests"], ["camera", photoCount, "photos"]] as const).map(([icon, val, label]) => (
+                      <div key={label} style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
+                        <span style={{ fontSize: "0.85rem", color: "var(--muted)" }}><Icon name={icon} size={15} /></span>
                         <span style={{ fontSize: "0.85rem", fontWeight: 700 }}>{val}</span>
                         <span style={{ fontSize: "0.78rem", color: "var(--muted)" }}>{label}</span>
                       </div>
@@ -100,7 +101,7 @@ export default function DashboardPage() {
                   </div>
                   <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.25rem" }}>
                     <a href={`/album/${album.id}/host`}
-                      style={{ flex: 1, background: "var(--accent)", color: "var(--accent-fg)", padding: "0.6rem", borderRadius: "0.5rem", fontWeight: 700, fontSize: "0.88rem", textDecoration: "none", textAlign: "center" }}>
+                      style={{ flex: 1, background: "transparent", color: "var(--fg)", padding: "0.6rem", borderRadius: "0.5rem", fontWeight: 700, fontSize: "0.88rem", textDecoration: "none", textAlign: "center", border: "1px solid var(--fg)" }}>
                       Manage
                     </a>
                     <a href={`/album/${album.id}`}

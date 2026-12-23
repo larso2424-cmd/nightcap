@@ -2,10 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { hashToken } from "@/lib/tokens";
 import { getUploadUrl } from "@/lib/r2";
-
-const ALLOWED_TYPES = ["image/jpeg","image/png","image/webp","image/heic","image/heif","video/mp4","video/quicktime"];
-const MAX_PHOTO = 30 * 1024 * 1024;
-const MAX_VIDEO = 1024 * 1024 * 1024;
+import { ALLOWED_MIME, MAX_PHOTO, MAX_VIDEO } from "@/lib/upload";
 
 export async function POST(req: Request) {
   const { albumId, guestId, guestToken, fileName, contentType, size } = await req.json();
@@ -14,7 +11,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Missing fields" }, { status: 400 });
   }
 
-  if (!ALLOWED_TYPES.includes(contentType)) {
+  if (!ALLOWED_MIME.has(contentType)) {
     return NextResponse.json({ error: "File type not allowed" }, { status: 400 });
   }
 

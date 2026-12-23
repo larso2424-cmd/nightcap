@@ -45,15 +45,17 @@ export default function AuthPage() {
         ) : (
           <>
             <h1 className="display" style={{ fontSize: "clamp(2rem, 8vw, 3.5rem)", lineHeight: 1, marginBottom: "0.5rem" }}>Sign in</h1>
-            <p style={{ color: "var(--muted)", marginBottom: "2rem" }}>We'll email you a link — no password needed.</p>
+            <p style={{ color: "var(--muted)", marginBottom: "2rem" }}>We'll email you a link. No password needed.</p>
             <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+              <label htmlFor="auth-email" className="sr-only">Email address</label>
               <input
+                id="auth-email"
                 type="email"
                 placeholder="your@email.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoFocus
-                style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--fg)", padding: "1rem 1.25rem", borderRadius: "0.75rem", fontSize: "1.1rem", outline: "none" }}
+                style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--fg)", padding: "1rem 1.25rem", borderRadius: "0.75rem", fontSize: "1.1rem", }}
               />
               {error && <p style={{ color: "#ff5555", fontSize: "0.9rem" }}>{error}</p>}
               <button type="submit" disabled={!email.trim() || loading}
@@ -61,6 +63,9 @@ export default function AuthPage() {
                 {loading ? "Sending…" : "Send sign-in link"}
               </button>
             </form>
+            <p style={{ marginTop: "1.5rem", fontSize: "0.8rem", color: "var(--muted)" }}>
+              We store your email to sign you in. <a href="/privacy" style={{ color: "var(--muted)" }}>Privacy</a>
+            </p>
           </>
         )}
       </div>

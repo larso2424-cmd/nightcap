@@ -2,11 +2,12 @@
 import { useEffect, useRef, useState } from "react";
 import QRCode from "react-qr-code";
 import copy from "@/lib/copy";
+import Icon from "@/components/Icon";
 import { ALLOWED_MIME, ALLOWED_EXT, MAX_PHOTO, MAX_VIDEO, inferMime, putWithProgress, withRetry, generateThumb, dataUrlToBlob, fmtSize, type UploadItem } from "@/lib/upload";
 
 const c = copy.en;
-type Album = { id: string; name: string; expires_at: string; user_id: string };
-type MediaItem = { id: string; guest_id: string; thumbUrl: string; url: string; type: string; mime: string; guests: { name: string }; report_count: number };
+type Album = { id: string; name: string; expires_at: string; user_id: string; guest_count: number };
+type MediaItem = { id: string; guest_id: string; thumbUrl: string; url: string; type: string; mime: string; guests: { name: string }; report_count?: number };
 
 export default function HostPage({ params }: { params: Promise<{ id: string }> }) {
   const [albumId, setAlbumId] = useState("");
@@ -25,11 +26,16 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [downloading, setDownloading] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [mediaStatus, setMediaStatus] = useState<"loading" | "ok" | "error">("loading");
+  const [hostNotice, setHostNotice] = useState("");
+  const hostTokenRef = useRef("");
   const albumIdRef = useRef("");
   const hostGuestIdRef = useRef("");
   const hostGuestTokenRef = useRef("");
 
   useEffect(() => { albumIdRef.current = albumId; }, [albumId]);
+  useEffect(() => { hostTokenRef.current = hostToken; }, [hostToken]);
   useEffect(() => { hostGuestIdRef.current = hostGuestId; }, [hostGuestId]);
   useEffect(() => { hostGuestTokenRef.current = hostGuestToken; }, [hostGuestToken]);
 
@@ -45,7 +51,7 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
       const urlToken = new URLSearchParams(window.location.search).get("token") ?? "";
       let token = "";
       try {
-        if (urlToken) { localStorage.setItem(`host_token_${id}`, urlToken); token = urlToken; }
+        if (urlToken) { localStorage.setItem(`host_token_${id}`, urlToken); token = urlToken; history.replaceState(null, "", window.location.pathname); }
         else { token = localStorage.getItem(`host_token_${id}`) ?? ""; }
       } catch { if (urlToken) token = urlToken; }
 
@@ -60,11 +66,12 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
           token = "__owner__";
         }
       } else {
-        fetch(`/api/albums/${id}`).then(r => r.json()).then(d => { if (!d.error) setAlbum(d); });
+        loadAlbum(id);
       }
 
       setHostToken(token);
-      fetch(`/api/media?albumId=${id}`).then(r => r.json()).then(d => { if (Array.isArray(d)) setMedia(d); });
+      setAuthLoading(false);
+      loadMedia(id, token);
 
       // Restore host guest session for uploads
       try {
@@ -76,6 +83,25 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
       } catch {}
     });
   }, [params]);
+
+  async function loadAlbum(id = albumIdRef.current) {
+    const d = await fetch(`/api/albums/${id}`).then(r => r.json()).catch(() => null);
+    if (d && !d.error) setAlbum(d);
+  }
+
+  async function loadMedia(id = albumIdRef.current, token = hostTokenRef.current) {
+    try {
+      const res = await fetch(`/api/media?albumId=${id}`, { headers: token && token !== "__owner__" ? { "x-host-token": token } : {} });
+      const d = await res.json();
+      if (!res.ok || !Array.isArray(d)) throw new Error("load failed");
+      setMedia(d);
+      setMediaStatus("ok");
+    } catch {
+      setMediaStatus("error");
+    }
+  }
+
+  function retryLoad() { setMediaStatus("loading"); loadMedia(); }
 
   async function ensureHostGuest(): Promise<{ guestId: string; guestToken: string }> {
     if (hostGuestIdRef.current && hostGuestTokenRef.current) {
@@ -99,10 +125,10 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
   function validateFile(file: File): string | null {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     const mime = file.type || inferMime(file.name);
-    if (!ALLOWED_MIME.has(mime) && !ALLOWED_EXT.has(ext)) return `${file.name} — unsupported type`;
+    if (!ALLOWED_MIME.has(mime) && !ALLOWED_EXT.has(ext)) return `${file.name}: unsupported type`;
     const isVideo = mime.startsWith("video/") || ext === "mp4" || ext === "mov";
-    if (isVideo && file.size > MAX_VIDEO) return `${file.name} — too large (max 1 GB)`;
-    if (!isVideo && file.size > MAX_PHOTO) return `${file.name} — too large (max 30 MB)`;
+    if (isVideo && file.size > MAX_VIDEO) return `${file.name}: too large (max 1 GB)`;
+    if (!isVideo && file.size > MAX_PHOTO) return `${file.name}: too large (max 30 MB)`;
     return null;
   }
 
@@ -180,7 +206,8 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
       const { guestId, guestToken } = await ensureHostGuest();
       await uploadOne(item, guestId, guestToken);
       setUploadItems(prev => prev.map(i => i.id === item.id ? { ...i, status: "done", progress: 100 } : i));
-      fetch(`/api/media?albumId=${albumIdRef.current}`).then(r => r.json()).then(d => { if (Array.isArray(d)) setMedia(d); });
+      loadMedia();
+      loadAlbum();
     } catch (e: any) {
       setUploadItems(prev => prev.map(i => i.id === item.id ? { ...i, status: "failed", error: e.message ?? "Upload failed" } : i));
     }
@@ -219,18 +246,36 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
     setCopiedGuest(true); setTimeout(() => setCopiedGuest(false), 2000);
   }
 
-  function copyHostLink() {
-    robustCopy(`${window.location.origin}/album/${albumId}/host`);
+  async function copyHostLink() {
+    setHostNotice("");
+    if (hostToken === "__owner__") {
+      // Signed in as owner but this device has no host token: make one. The copy itself
+      // waits for the next tap, because Safari only allows copying straight from a tap.
+      if (!confirm("This makes a new host link. Any host link you copied before will stop working. Continue?")) return;
+      const res = await fetch(`/api/albums/${albumId}/host-link`, { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(d.error ?? "Couldn't create the host link. Try again."); return; }
+      try { localStorage.setItem(`host_token_${albumId}`, d.hostToken); } catch {}
+      setHostToken(d.hostToken);
+      setHostNotice("New host link ready. Tap Copy host link again to copy it.");
+      return;
+    }
+    robustCopy(`${window.location.origin}/album/${albumId}/host?token=${encodeURIComponent(hostToken)}`);
     setCopied(true); setTimeout(() => setCopied(false), 2000);
   }
 
   async function deleteMedia(mediaId: string) {
     if (!confirm("Remove this photo from the album?")) return;
-    await fetch(`/api/media/${mediaId}/host-delete`, {
+    const res = await fetch(`/api/media/${mediaId}/host-delete`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ albumId, hostToken: hostToken === "__owner__" ? null : hostToken, useOwnerAuth: hostToken === "__owner__" }),
     });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      alert(d.error ?? "Couldn't remove the photo. Try again.");
+      return;
+    }
     setMedia(prev => prev.filter(m => m.id !== mediaId));
   }
 
@@ -246,7 +291,7 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
           const ext = item.mime.split("/")[1] ?? "jpg";
           return new File([blob], `nightcap-${item.id}.${ext}`, { type: item.mime });
         });
-        if (navigator.canShare({ files })) { navigator.share({ files }); return; }
+        if (navigator.canShare({ files })) { try { await navigator.share({ files }); } catch {} return; }
       }
       for (const item of media) {
         const ext = item.mime.split("/")[1] ?? "jpg";
@@ -261,12 +306,15 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
 
   const hasActiveUploads = uploadItems.some(i => i.status === "waiting" || i.status === "uploading");
   const failedCount = uploadItems.filter(i => i.status === "failed").length;
-  const guests = new Set(media.map(m => m.guest_id)).size;
-  const uploaders = new Set(media.filter(m => m.thumbUrl).map(m => m.guest_id)).size;
+  const guests = album?.guest_count ?? 0;
+  const uploaders = new Set(media.map(m => m.guest_id)).size;
+  const reportedCount = media.filter(m => (m.report_count ?? 0) > 0).length;
+
+  if (authLoading) return null;
 
   if (albumId && !hostToken) return (
     <main style={{ minHeight: "100dvh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "2rem", textAlign: "center" }}>
-      <p style={{ fontSize: "1.5rem", marginBottom: "1rem" }}>🔒</p>
+      <p style={{ marginBottom: "1rem", color: "var(--muted)" }}><Icon name="lock" size={32} /></p>
       <h1 className="display" style={{ fontSize: "1.4rem", marginBottom: "0.75rem" }}>Host access not found</h1>
       <p style={{ color: "var(--muted)", maxWidth: 320 }}>This device doesn't have your host key saved. Open the host link on the device you used to create this album.</p>
     </main>
@@ -283,7 +331,8 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
         <div style={{ display: "flex", gap: "0.5rem" }}>
           {(["qr", "grid"] as const).map(t => (
             <button key={t} onClick={() => setTab(t)}
-              style={{ padding: "0.5rem 0.9rem", borderRadius: "0.5rem", border: "none", fontWeight: 600, fontSize: "0.85rem", cursor: "pointer", background: tab === t ? "var(--accent)" : "var(--card)", color: tab === t ? "var(--accent-fg)" : "var(--muted)" }}>
+              aria-pressed={tab === t}
+              style={{ padding: "0.5rem 0.9rem", borderRadius: "0.5rem", border: tab === t ? "1px solid var(--fg)" : "1px solid transparent", fontWeight: 600, fontSize: "0.85rem", cursor: "pointer", background: "var(--card)", color: tab === t ? "var(--fg)" : "var(--muted)" }}>
               {t === "qr" ? "QR" : "Photos"}
             </button>
           ))}
@@ -305,7 +354,7 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
         <div style={{ background: "var(--card)", borderBottom: "1px solid var(--border)" }}>
           {hasActiveUploads && (
             <div style={{ padding: "0.5rem 1rem", background: "#1a1200", borderBottom: "1px solid var(--border)", fontSize: "0.8rem", color: "#ffcc44" }}>
-              ⚠️ Keep this page open while uploading
+              <Icon name="alert" size={14} /> Keep this page open while uploading
             </div>
           )}
           {failedCount > 1 && (
@@ -320,7 +369,7 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
             <div key={item.id} style={{ padding: "0.5rem 1rem", borderBottom: "1px solid var(--border)" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                 <span style={{ flex: 1, fontSize: "0.82rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: item.status === "failed" ? "#ff5555" : "var(--fg)" }}>
-                  {item.status === "done" ? "✓ " : item.status === "failed" ? "✗ " : ""}{item.file.name}
+                  {item.status === "done" && <><Icon name="check" size={13} />{" "}</>}{item.status === "failed" && <><Icon name="x" size={13} />{" "}</>}{item.file.name}
                 </span>
                 <span style={{ fontSize: "0.72rem", color: "var(--muted)", flexShrink: 0 }}>{fmtSize(item.file.size)}</span>
                 {item.status === "uploading" && <span style={{ fontSize: "0.72rem", color: "var(--accent)", flexShrink: 0 }}>{item.progress}%</span>}
@@ -365,11 +414,13 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
             {copiedGuest ? "Copied!" : "Copy invite link"}
           </button>
           <div style={{ width: "100%", maxWidth: 360, background: "var(--card)", border: "1px solid var(--border)", borderRadius: "0.75rem", padding: "1rem", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-            <p style={{ fontSize: "0.85rem", color: "var(--muted)" }}>⚠️ {c.host.saveLinkWarning}</p>
+            <p style={{ fontSize: "0.85rem", color: "var(--muted)" }}><Icon name="alert" size={14} /> {c.host.saveLinkWarning}</p>
+            <p style={{ fontSize: "0.8rem", color: "var(--muted)", lineHeight: 1.4 }}>Anyone with this link can manage the album. It works on any device without signing in.</p>
             <button onClick={copyHostLink}
-              style={{ background: "var(--accent)", color: "var(--accent-fg)", border: "none", padding: "0.75rem", borderRadius: "0.5rem", fontWeight: 700, cursor: "pointer" }}>
+              style={{ background: "transparent", color: "var(--fg)", border: "1px solid var(--fg)", padding: "0.75rem", borderRadius: "0.5rem", fontWeight: 700, cursor: "pointer" }}>
               {copied ? c.host.copied : c.host.copyLink}
             </button>
+            {hostNotice && <p role="status" style={{ fontSize: "0.8rem", color: "var(--fg)" }}>{hostNotice}</p>}
           </div>
         </div>
       ) : (
@@ -377,36 +428,47 @@ export default function HostPage({ params }: { params: Promise<{ id: string }> }
           <div style={{ padding: "0.6rem 1rem", borderBottom: "1px solid var(--border)", display: "flex", gap: "0.5rem", justifyContent: "flex-end", alignItems: "center" }}>
             {media.length > 0 && (
               <button onClick={downloadAll} disabled={downloading}
-                style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--accent)", background: "transparent", border: "1px solid var(--accent)", borderRadius: "0.5rem", padding: "0.35rem 0.85rem", cursor: downloading ? "default" : "pointer", opacity: downloading ? 0.5 : 1 }}>
+                style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--fg)", background: "transparent", border: "1px solid var(--fg)", borderRadius: "0.5rem", padding: "0.35rem 0.85rem", cursor: downloading ? "default" : "pointer", opacity: downloading ? 0.5 : 1 }}>
                 {downloading ? "Saving…" : /iPad|iPhone|iPod/.test(typeof navigator !== "undefined" ? navigator.userAgent : "") ? `Save all to Photos` : `Download all (${media.length})`}
               </button>
             )}
-            <label style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--accent-fg)", background: "var(--accent)", border: "none", borderRadius: "0.5rem", padding: "0.35rem 0.85rem", cursor: "pointer" }}>
+            <button type="button" onClick={() => fileInputRef.current?.click()}
+              style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--accent-fg)", background: "var(--accent)", border: "none", borderRadius: "0.5rem", padding: "0.35rem 0.85rem", cursor: "pointer" }}>
               Add photos
-              <input type="file" accept="image/*,video/*" multiple style={{ display: "none" }} ref={fileInputRef}
-                onChange={(e) => e.target.files && handleFiles(e.target.files)} />
-            </label>
+            </button>
+            <input type="file" accept="image/*,video/*" multiple className="sr-only" tabIndex={-1} aria-hidden="true" ref={fileInputRef}
+              onChange={(e) => e.target.files && handleFiles(e.target.files)} />
           </div>
-          {media.filter(m => m.report_count > 0).length > 0 && (
+          {reportedCount > 0 && (
             <div style={{ padding: "0.75rem 1rem", background: "#2a1a00", borderBottom: "1px solid var(--border)", fontSize: "0.85rem", color: "#ffaa00" }}>
-              ⚠️ {media.filter(m => m.report_count > 0).length} reported item(s) — review below
+              <Icon name="alert" size={14} /> {reportedCount} reported {reportedCount === 1 ? "item" : "items"}. Review below.
             </div>
           )}
-          {media.length === 0 ? (
+          {mediaStatus === "error" ? (
+            <div role="alert" style={{ padding: "3rem 1.5rem", textAlign: "center", color: "var(--muted)" }}>
+              <p style={{ marginBottom: "1rem" }}>Couldn't load the photos</p>
+              <button type="button" onClick={retryLoad}
+                style={{ padding: "0.6rem 1.2rem", borderRadius: "0.5rem", background: "transparent", color: "var(--fg)", border: "1px solid var(--fg)", fontWeight: 700, cursor: "pointer" }}>
+                Retry
+              </button>
+            </div>
+          ) : mediaStatus === "loading" ? (
+            <p style={{ padding: "3rem", textAlign: "center", color: "var(--muted)" }}>Loading…</p>
+          ) : media.length === 0 ? (
             <p style={{ padding: "3rem", textAlign: "center", color: "var(--muted)" }}>No photos yet.</p>
           ) : (
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "2px" }}>
               {media.map(item => (
                 <div key={item.id} style={{ aspectRatio: "1", overflow: "hidden", position: "relative", background: "var(--card)" }}>
-                  <img src={item.thumbUrl} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                  {item.report_count > 0 && (
+                  <img src={item.thumbUrl} alt={`Photo by ${item.guests?.name ?? "guest"}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                  {(item.report_count ?? 0) > 0 && (
                     <div style={{ position: "absolute", top: "0.3rem", left: "0.3rem", background: "#ffaa00", borderRadius: "0.25rem", padding: "0.1rem 0.3rem", fontSize: "0.65rem", color: "#000", fontWeight: 700 }}>
                       REPORTED
                     </div>
                   )}
-                  <button onClick={() => deleteMedia(item.id)}
-                    style={{ position: "absolute", top: "0.3rem", right: "0.3rem", background: "rgba(0,0,0,0.7)", border: "none", color: "#fff", borderRadius: "0.25rem", padding: "0.2rem 0.4rem", fontSize: "0.7rem", cursor: "pointer" }}>
-                    ✕
+                  <button onClick={() => deleteMedia(item.id)} aria-label={`Remove photo by ${item.guests?.name ?? "guest"}`}
+                    style={{ position: "absolute", top: "0.3rem", right: "0.3rem", background: "rgba(0,0,0,0.7)", border: "none", color: "#fff", borderRadius: "0.25rem", padding: "0.3rem", lineHeight: 0, cursor: "pointer" }}>
+                    <Icon name="x" size={12} />
                   </button>
                   <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, background: "linear-gradient(transparent,rgba(0,0,0,0.7))", padding: "0.5rem 0.4rem 0.3rem", fontSize: "0.7rem", color: "#fff" }}>
                     {item.guests?.name}
